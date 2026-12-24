@@ -1,0 +1,12 @@
+node_modules/
+.wrangler/
+.dev.vars*
+.env*
+dist/
+*.pem
+*.key
+*.p12
+*.log
+.DS_Store
+coverage/
+private/
