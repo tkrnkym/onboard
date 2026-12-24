@@ -25,6 +25,14 @@ export default {
       if(!ctx?.access||!env.OWNER_EMAIL)return deny()
       const identity=await ctx.access.getIdentity()
       if(!identity?.email||identity.email.toLowerCase()!==env.OWNER_EMAIL.trim().toLowerCase())return deny()
+      // Only authenticated owner activity can request a refresh. Store no identity or client address.
+      if(path==='/index.html'||path==='/api/summary'){
+        ctx.waitUntil?.((async()=>{
+          const now=Date.now()
+          const last=Number(await env.PRIVATE.get('presence'))
+          if(!last||now-last>180000)await env.PRIVATE.put('presence',String(now),{expirationTtl:600})
+        })().catch(()=>{}))
+      }
       if(path.startsWith('/api/')){
         const name=path.slice(5)
         if(!paths.has(name))return response(404)
