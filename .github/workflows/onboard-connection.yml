@@ -1,0 +1,45 @@
+name: Onboard connection check
+on:
+  workflow_dispatch:
+permissions: {}
+jobs:
+  check:
+    if: github.repository == 'tkrnkym/onboard' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    environment: onboard-production
+    steps:
+      - name: Verify account token and read Onboard deployment metadata
+        env:
+          ACCOUNT: ${{ secrets.ONBOARD_ACCOUNT_ID }}
+          TOKEN: ${{ secrets.ONBOARD_WORKER_TOKEN }}
+        shell: python
+        run: |
+          import json, os, re, sys, urllib.request, urllib.error
+          account = os.environ["ACCOUNT"]
+          token = os.environ["TOKEN"]
+          if not re.fullmatch("[0-9a-f]{32}", account) or not re.fullmatch("[A-Za-z0-9._~-]{30,512}", token):
+              sys.exit("Invalid secret format")
+          class Direct(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, *args):
+                  return None
+          client = urllib.request.build_opener(urllib.request.ProxyHandler({}), Direct())
+          for path in ("tokens/verify", "workers/scripts/onboard/deployments"):
+              try:
+                  req = urllib.request.Request("https://api.cloudflare.com/client/v4/accounts/" + account + "/" + path,
+                                               headers={"Authorization": "Bearer " + token}, method="GET")
+                  with client.open(req, timeout=20) as response:
+                      data = json.load(response)
+                  result = data["result"]
+                  if data["success"] is not True or not isinstance(result, dict):
+                      sys.exit("Invalid API response")
+                  if path == "tokens/verify":
+                      if result.get("status") != "active":
+                          sys.exit("Inactive token")
+                  elif not isinstance(result.get("deployments"), list) or not result["deployments"]:
+                      sys.exit("No deployment found")
+                  print(path + " OK")
+              except urllib.error.HTTPError as error:
+                  sys.exit(path + " HTTP " + str(error.code))
+              except Exception:
+                  sys.exit("Connection or response error")
