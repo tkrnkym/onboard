@@ -1,0 +1,80 @@
+name: Onboard release
+'on':
+  push:
+    branches: [main]
+    paths:
+      - worker.mjs
+      - wrangler.jsonc
+      - package.json
+      - package-lock.json
+  workflow_dispatch:
+    inputs:
+      release:
+        type: boolean
+        description: Request a reviewed production release
+        default: false
+        required: true
+permissions:
+  contents: read
+env:
+  WRANGLER_SEND_METRICS: 'false'
+  WRANGLER_HIDE_BANNER: 'true'
+jobs:
+  verify:
+    if: github.repository == 'tkrnkym/onboard' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22.24.0'
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: node ci/check-target.mjs
+      - run: node test.mjs
+      - name: Validate bundle without credentials
+        run: node node_modules/wrangler/bin/wrangler.js deploy --dry-run --outdir dist > /dev/null
+  release:
+    needs: verify
+    if: >-
+      github.repository == 'tkrnkym/onboard' &&
+      github.ref == 'refs/heads/main' &&
+      vars.ONBOARD_RELEASE_ENABLED == 'true' &&
+      ((github.event_name == 'workflow_dispatch' && inputs.release) ||
+      (github.event_name == 'push' && vars.ONBOARD_PUSH_ENABLED == 'true'))
+    environment: onboard-production
+    concurrency:
+      group: onboard-production
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22.24.0'
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: node ci/check-target.mjs
+      - name: Reject stale releases after approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          latest="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
+          test "$latest" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Deploy the approved Onboard revision
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.ONBOARD_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.ONBOARD_WORKER_TOKEN }}
+        run: |
+          set -eu
+          test -n "$CLOUDFLARE_ACCOUNT_ID"
+          test -n "$CLOUDFLARE_API_TOKEN"
+          node node_modules/wrangler/bin/wrangler.js deploy --config wrangler.jsonc --name onboard --keep-vars > /dev/null
