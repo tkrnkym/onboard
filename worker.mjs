@@ -37,9 +37,13 @@ export default {
         const name=path.slice(5)
         if(!paths.has(name))return response(404)
         if(request.headers.get('sec-fetch-site')!=='same-origin')return deny()
-        const snapshot=await env.PRIVATE.get('live:'+name,'json')
+        // During the staged rollout, old publishers still write individual keys.
+        const dashboard=await env.PRIVATE.get('dashboard','json')
+        const snapshot=dashboard==null
+          ? await env.PRIVATE.get('live:'+name,'json')
+          : dashboard.schema===1 ? dashboard.parts?.[name] : null
         const age=Date.now()-snapshot?.at
-        if(!Number.isFinite(age)||age< -30000||age>360000||!snapshot?.data)return response(503,'{"error":"unavailable"}','application/json')
+        if(!Number.isFinite(snapshot?.at)||!Number.isFinite(age)||age< -30000||age>360000||!snapshot?.data)return response(503,'{"error":"unavailable"}','application/json')
         return response(200,JSON.stringify(snapshot.data),'application/json')
       }
       if(path!=='/index.html'&&!/^\/assets\/[a-zA-Z0-9_.-]+\.(js|css|woff2?)$/.test(path))return response(404)
